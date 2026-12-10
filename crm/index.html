@@ -208,6 +208,32 @@ body{font-feature-settings:"tnum"}
 .shead{background:linear-gradient(130deg,#f1f7fd,#d6eaf3);color:var(--ink);border:1px solid #d2e1ec}
 .shead .mu{color:#356175}.shead .btn.p{background:var(--acc);border-color:var(--acc);color:#fff}
 .team-login{max-width:430px;margin:auto;text-align:left}.team-login form{display:grid;gap:12px}.team-login label{display:grid;gap:5px}.team-login h1{margin-top:0}.sapp details.sc+details.sc{margin-top:10px}
+
+.sales-workspace{width:min(100%,900px);margin:auto;padding:clamp(14px,4vw,34px)}
+.sales-brand{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+.sales-brand div{flex:1}.sales-brand b,.sales-brand small{display:block}.sales-brand small{color:var(--mut)}
+.sales-workspace .project-hero h1{font-size:clamp(30px,5vw,49px)}
+.sales-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:22px}
+.sales-stats button{display:grid;justify-items:start;gap:4px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:13px;padding:clamp(10px,2vw,16px)}
+.sales-stats button[aria-pressed=true]{border-color:#58958a;background:#e8f3ef}
+.sales-stats svg,.sales-empty svg,.sales-contact-body a svg{width:19px;height:19px;color:var(--acc)}
+.sales-stats strong{font-size:25px;line-height:1.2}.sales-stats span{color:var(--mut);font-size:12px}
+.sales-queue{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:clamp(12px,3vw,22px)}
+.sales-tools{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}.sales-tools h2{font-size:18px;margin:0}
+#sales-search{width:100%;margin-bottom:12px}
+.sales-list{display:grid;gap:8px}.sales-contact{border:1px solid var(--line);border-radius:12px}
+.sales-contact summary{display:flex;align-items:center;gap:9px;padding:11px;list-style:none}.sales-contact summary::-webkit-details-marker{display:none}
+.sales-contact-name{flex:1;overflow-wrap:anywhere}.sales-contact-name small{display:block;color:var(--mut)}
+.sales-pending{background:#fff0d6;color:#754b12;border-radius:20px;padding:3px 7px;font-size:11px;white-space:nowrap}
+.sales-contact[open] .sales-chevron{transform:rotate(180deg)}
+.sales-contact-body{border-top:1px solid var(--line);padding:12px}
+.sales-note{margin-top:12px}.sales-note label,.sales-status label{display:grid;gap:4px}
+.sales-status{display:flex;align-items:end;gap:8px;flex-wrap:wrap}.sales-note textarea{min-height:68px;margin-bottom:6px}
+.sales-contact-body h3{font-size:13px;margin:15px 0 4px}.sales-history{margin:0;padding:0;list-style:none}
+.sales-history li{display:flex;gap:10px;justify-content:space-between;border-top:1px solid var(--line);padding:7px 0;overflow-wrap:anywhere}
+.sales-history small{color:var(--mut);white-space:nowrap}
+.sales-empty{text-align:center;border:1px dashed var(--line);border-radius:12px;padding:25px 10px;color:var(--mut)}
+.sales-empty strong{display:block;color:var(--ink);margin-top:4px}.sales-empty p{margin:5px 0 0}
 </style>
 </head>
 <body>
@@ -948,18 +974,50 @@ function showTeamForm(){
   </section></main>`;
 }
 
+let salesFilter='all';
+let salesQuery='';
+
+function salesContactList(){
+  const contacts=sharedSession.contacts||[];
+  const query=salesQuery.trim().toLocaleLowerCase('vi');
+  const matches=contacts.filter(c=>{
+    const stage=!c.ackAt?'pending':'active';
+    return (salesFilter==='all'||salesFilter===stage)&&
+      [c.name,c.phone,c.need].some(value=>String(value||'').toLocaleLowerCase('vi').includes(query));
+  }).sort((a,b)=>Number(Boolean(a.ackAt))-Number(Boolean(b.ackAt))||(b.updatedAt||0)-(a.updatedAt||0));
+  return matches.map(c=>{
+    const phone=String(c.phone||'').replace(/[^+0-9]/g,'');
+    return `<details class="sales-contact" data-contact="${esc(c.id)}">
+      <summary><span class="av">${esc(initials(c.name))}</span><span class="sales-contact-name"><strong>${esc(c.name)}</strong><small>${esc(c.need||c.phone||'Chưa có số điện thoại')}</small></span>
+      ${c.ackAt?pill(c.status):'<span class="sales-pending">Chờ nhận</span>'}<span class="sales-chevron" aria-hidden="true">⌄</span></summary>
+      <div class="sales-contact-body">
+        <div class="bar"><span>${esc(c.phone||'Chưa có số điện thoại')}</span>${phone?`<a class="btn s" href="tel:${esc(phone)}">${ic('phone')} Gọi khách</a>`:''}</div>
+        ${c.ackAt?`<form data-f="teamContact" data-id="${esc(c.id)}" data-kind="status" class="sales-status"><label>Trạng thái<select name="value">${opts(STATUSES.map(x=>x[0]),c.status)}</select></label><button class="btn s">Lưu trạng thái</button></form>
+        <form data-f="teamContact" data-id="${esc(c.id)}" data-kind="note" class="sales-note"><label>Ghi chú<textarea name="value" required maxlength="4000" placeholder="Nội dung trao đổi và việc cần làm tiếp"></textarea></label><button class="btn p">Lưu ghi chú</button></form>`:`<button class="btn p" data-a="teamAck" data-id="${esc(c.id)}">Nhận khách</button>`}
+        ${Object.keys(c.log||{}).length?`<h3>Hoạt động gần đây</h3><ul class="sales-history">${Object.values(c.log).sort((a,b)=>b.t-a.t).slice(0,6).map(entry=>`<li><span>${esc(entry.x)}</span><small>${esc(dstr(entry.t))}</small></li>`).join('')}</ul>`:''}
+      </div></details>`;
+  }).join('')||`<div class="sales-empty">${ic('contacts')}<strong>${contacts.length?'Không có khách phù hợp':'Bạn chưa có khách được giao'}</strong><p>${contacts.length?'Thử đổi bộ lọc hoặc từ khóa.':'Khách sẽ xuất hiện ở đây khi quản trị giao cho bạn.'}</p></div>`;
+}
+
 function renderTeamSales(){
   const contacts=sharedSession.contacts||[];
-  $('#root').innerHTML=`<main class="sapp">
-    <div class="shead"><div><small class="mu">Prima Bay Hạ Long · Ban 6</small><h1>Khách của tôi</h1><span class="company-credit">${esc(sharedSession.person)}</span></div><button class="btn" data-a="teamLogout">Đăng xuất</button></div>
-    <div class="bar" style="margin:16px 0"><b>${contacts.length} khách được giao</b><button class="btn s" data-a="teamRefresh">Làm mới</button></div>
-    ${contacts.map(c=>`<details class="sc" data-contact="${esc(c.id)}"><summary><b>${esc(c.name)}</b> · ${c.ackAt?pill(c.status):'Chờ nhận'}</summary>
-      <p>${esc(c.phone||'Chưa có SĐT')}${c.need?' · '+esc(c.need):''}</p>
-      ${c.ackAt?`<form data-f="teamContact" data-id="${esc(c.id)}" data-kind="status"><label>Trạng thái <select name="value">${opts(STATUSES.map(x=>x[0]),c.status)}</select></label> <button class="btn s">Lưu trạng thái</button></form>
-      <form data-f="teamContact" data-id="${esc(c.id)}" data-kind="note" style="margin-top:12px"><label>Ghi chú<textarea name="value" required maxlength="4000"></textarea></label><button class="btn p">Lưu ghi chú</button></form>`:`<button class="btn p" data-a="teamAck" data-id="${esc(c.id)}">Nhận khách</button>`}
-      <ul>${Object.values(c.log||{}).sort((a,b)=>b.t-a.t).slice(0,6).map(x=>`<li>${esc(x.x)}</li>`).join('')}</ul>
-    </details>`).join('')||'<div class="sc">Bạn chưa có khách được giao.</div>'}
+  const pending=contacts.filter(c=>!c.ackAt).length;
+  $('#root').innerHTML=`<main class="sales-workspace">
+    <header class="sales-brand"><span class="brand-mark" aria-hidden="true">PRIMA<br>BAY</span><div><b>Prima Bay Hạ Long</b><small>CRM Ban 6 · Mayhomes Realty</small></div><button class="btn s" data-a="teamLogout">Đăng xuất</button></header>
+    <section class="project-hero"><h1>Chào ${esc(sharedSession.person)}</h1><p>Khách hàng của tôi</p></section>
+    <div class="sales-stats" role="group" aria-label="Lọc khách được giao">
+      ${[['all','Được giao',contacts.length,'contacts'],['pending','Chờ nhận',pending,'clock'],['active','Đã nhận',contacts.length-pending,'tasks']].map(([key,label,count,icon])=>`<button data-a="teamFilter" data-key="${key}" aria-pressed="${salesFilter===key}">${ic(icon)}<strong>${count}</strong><span>${label}</span></button>`).join('')}
+    </div>
+    <section class="sales-queue" aria-label="Danh sách khách">
+      <div class="sales-tools"><h2>Khách của tôi</h2><button class="btn s" data-a="teamRefresh">Làm mới</button></div>
+      <input id="sales-search" aria-label="Tìm khách" placeholder="Tìm theo tên, số điện thoại, nhu cầu" value="${esc(salesQuery)}">
+      <div class="sales-list" id="sales-list">${salesContactList()}</div>
+    </section>
   </main>`;
+  $('#sales-search').addEventListener('input',event=>{
+    salesQuery=event.target.value;
+    $('#sales-list').innerHTML=salesContactList();
+  });
 }
 
 async function loadTeam(){
@@ -977,6 +1035,7 @@ async function loadTeam(){
 
 async function updateTeamContact(id,kind,value){
   await teamApi('contact',{id,kind,value});
+  if(kind==='ack'&&salesFilter==='pending')salesFilter='active';
   await loadTeam();
   [...document.querySelectorAll('[data-contact]')].find(el=>el.dataset.contact===id)?.setAttribute('open','');
 }
@@ -985,6 +1044,11 @@ Object.assign(A,{
   teamToggleInvite(){activating=!activating;showTeamForm()},
   teamLogout(){return run(async()=>{await teamApi('logout',{});closeM();await loadTeam()})},
   teamRefresh(){return run(loadTeam)},
+  teamFilter(d){
+    salesFilter=d.key;
+    renderTeamSales();
+    document.querySelector('[data-a="teamFilter"][data-key="'+d.key+'"]')?.focus();
+  },
   teamAck(d){return run(()=>updateTeamContact(d.id,'ack'),'Đã nhận khách')},
   teamAccount(d){
     const person=S.crm_users.get(d.id);
