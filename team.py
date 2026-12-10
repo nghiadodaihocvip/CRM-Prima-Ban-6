@@ -6,19 +6,69 @@ import re
 import secrets
 import sqlite3
 import time
+from contextlib import contextmanager
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
-DB = sqlite3.connect(os.environ.get('CRM_DB', str(ROOT / 'ban6.sqlite3')))
-DB.executescript("""
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK (id=1), version INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS accounts (username TEXT PRIMARY KEY, uid TEXT UNIQUE, salt TEXT, digest TEXT, temporary INTEGER, disabled INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS invitations (uid TEXT PRIMARY KEY, digest TEXT UNIQUE, expires INTEGER);
-CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, username TEXT, expires INTEGER);
-""")
+CREATE TABLE IF NOT EXISTS invitations (uid TEXT PRIMARY KEY, digest TEXT UNIQUE, expires BIGINT);
+CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, username TEXT, expires BIGINT);
+"""
+DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
+if DATABASE_URL:
+    import psycopg
+    INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg.IntegrityError)
+    DATABASE_ERRORS = (sqlite3.Error, psycopg.Error)
+else:
+    INTEGRITY_ERRORS = (sqlite3.IntegrityError,)
+    DATABASE_ERRORS = (sqlite3.Error,)
+
+
+class Database:
+    # HTTPServer handles one request at a time. Open each transaction on a
+    # fresh connection so a suspended or disconnected Neon endpoint can recover.
+    def __init__(self):
+        self.connection = None
+
+    @contextmanager
+    def transaction(self, write=False):
+        if DATABASE_URL:
+            connection = psycopg.connect(DATABASE_URL, connect_timeout=10, prepare_threshold=None)
+        else:
+            connection = sqlite3.connect(os.environ.get('CRM_DB', str(ROOT / 'ban6.sqlite3')))
+        self.connection = connection
+        try:
+            with connection:
+                if DATABASE_URL:
+                    if write:
+                        connection.execute('SELECT pg_advisory_xact_lock(608062026)')
+                    else:
+                        connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+                yield
+        finally:
+            self.connection = None
+            connection.close()
+
+    def execute(self, query, params=()):
+        if DATABASE_URL:
+            query = query.replace('?', '%s')
+        return self.connection.execute(query, params)
+
+
+DB = Database()
+try:
+    with DB.transaction(write=True):
+        for statement in SCHEMA.split(';'):
+            if statement.strip():
+                DB.execute(statement)
+except DATABASE_ERRORS:
+    raise SystemExit('Không thể mở cơ sở dữ liệu CRM. Kiểm tra DATABASE_URL hoặc CRM_DB trong cấu hình dịch vụ.') from None
+
 SETUP = os.environ.get('CRM_SETUP', '')
 COLS = ('crm_users','contacts','cold','tx','fin','tasks','events','kpi')
 STAGES = ['Khách mới','Quan tâm hời hợt','Tiềm năng','Đã gặp','Booking','Đã chốt','Hết quan tâm']
@@ -94,8 +144,17 @@ class Handler(BaseHTTPRequestHandler):
         path=urlsplit(self.path).path
         if path in ('/','/index.html','/team/','/team/index.html'):
             return self.file('index.html')
+        if path=='/healthz':
+            return self.send_json(200,{'ok':True})
         if path!='/team/api/state':
             return self.send_json(404,{'error':'Không tìm thấy trang.'})
+        try:
+            with DB.transaction():
+                return self.read_state()
+        except DATABASE_ERRORS:
+            return self.send_json(503,{'error':'CRM chưa kết nối được cơ sở dữ liệu. Hãy thử lại.'})
+
+    def read_state(self):
         _,account=self.session()
         initialized=bool(DB.execute("SELECT 1 FROM accounts WHERE uid='owner'").fetchone())
         if not account:
@@ -123,13 +182,15 @@ class Handler(BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):
                 raise ValueError('Dữ liệu không hợp lệ.')
-            with DB:
+            with DB.transaction(write=True):
                 result,cookie=self.mutate(urlsplit(self.path).path.removeprefix('/team/api/'),data)
             self.send_json(200,result,cookie)
-        except (ValueError,TypeError,KeyError,sqlite3.IntegrityError) as error:
+        except (ValueError,TypeError,KeyError,*INTEGRITY_ERRORS) as error:
             self.send_json(400,{'error':str(error) if type(error) is ValueError else 'Dữ liệu không hợp lệ hoặc tên đăng nhập đã được sử dụng.'})
         except PermissionError:
             self.send_json(403,{'error':'Phiên đăng nhập hết hạn hoặc bạn không có quyền.'})
+        except DATABASE_ERRORS:
+            self.send_json(503,{'error':'CRM chưa kết nối được cơ sở dữ liệu. Hãy thử lại.'})
 
     def mutate(self, action, data):
         token,account=self.session()
@@ -206,7 +267,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not person or person.get('status')=='Nghỉ' or person.get('username')!=name:
                     DB.execute('UPDATE accounts SET disabled=1 WHERE uid=?',(uid,))
                     DB.execute('DELETE FROM sessions WHERE username=?',(name,))
-            DB.execute('INSERT OR REPLACE INTO state VALUES(1,?,?)',(version+1,json.dumps(snapshot)))
+            DB.execute('INSERT INTO state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,data=excluded.data',(version+1,json.dumps(snapshot)))
             result={'version':version+1}
         elif action=='account' and account[1]=='owner':
             _,snapshot=get_state()
